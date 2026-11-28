@@ -29,10 +29,23 @@ spec:
     spec:
       # No container here calls the Kubernetes API, so mount no token.
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: php
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          # www-data (33), the user the image's FPM pool already ran its
+          # workers as. FPM logs a harmless notice that the pool's `user =`
+          # line is ignored when the master isn't root.
+          securityContext:
+            {{- include "csat.restrictedSecurityContext" 33 | nindent 12 }}
+          volumeMounts:
+            - name: log
+              mountPath: /var/www/api/var/log
+            - name: tmp
+              mountPath: /tmp
           resources:
             {{- toYaml .Values.backend.resources | nindent 12 }}
           ports:
@@ -64,3 +77,10 @@ spec:
               port: 9000
             initialDelaySeconds: 15
             periodSeconds: 10
+      # Writable scratch space for the read-only root filesystem: the app's
+      # log file (config/container.php) and PHP's temp dir.
+      volumes:
+        - name: log
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

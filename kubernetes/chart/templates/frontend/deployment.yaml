@@ -25,10 +25,18 @@ spec:
     spec:
       # No container here calls the Kubernetes API, so mount no token.
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: web-user
           image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
           imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
+          # Partial, for the same reason as templates/nginx/deployment.yaml:
+          # both images (prod nginx on port 80, dev Vite) run as root and
+          # write inside the image (env.js, Vite's cache).
+          securityContext:
+            allowPrivilegeEscalation: false
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
           ports:

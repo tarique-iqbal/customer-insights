@@ -23,12 +23,18 @@ spec:
     spec:
       # No container here calls the Kubernetes API, so mount no token.
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       restartPolicy: Never
       initContainers:
         # Helm doesn't gate a hook on the main resources being Ready, so wait
         # for MySQL ourselves rather than let migrations fail on a cold start.
         - name: wait-for-mysql
           image: "{{ .Values.mysql.image.repository }}:{{ .Values.mysql.image.tag }}"
+          # The image's own mysql user; the client needs no write access.
+          securityContext:
+            {{- include "csat.restrictedSecurityContext" 999 | nindent 12 }}
           command:
             - sh
             - -c
@@ -38,6 +44,14 @@ spec:
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
           command: ["bin/db-migrations", "migrations:migrate", "--no-interaction"]
+          # Same user and writable mounts as the php Deployment.
+          securityContext:
+            {{- include "csat.restrictedSecurityContext" 33 | nindent 12 }}
+          volumeMounts:
+            - name: log
+              mountPath: /var/www/api/var/log
+            - name: tmp
+              mountPath: /tmp
           envFrom:
             - configMapRef:
                 name: api-config
@@ -47,3 +61,8 @@ spec:
                 secretKeyRef:
                   name: {{ include "csat.dbSecretName" . }}
                   key: password
+      volumes:
+        - name: log
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

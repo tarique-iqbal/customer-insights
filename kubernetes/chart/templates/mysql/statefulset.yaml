@@ -21,10 +21,22 @@ spec:
     spec:
       # No container here calls the Kubernetes API, so mount no token.
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+        # Makes the data volume group-writable by the mysql user. Only
+        # re-chowns when the volume root doesn't already match, not on every
+        # start.
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: mysql
           image: "{{ .Values.mysql.image.repository }}:{{ .Values.mysql.image.tag }}"
           imagePullPolicy: {{ .Values.mysql.image.pullPolicy }}
+          # The image's own mysql user (999). Started as that user, the
+          # entrypoint skips its chown-and-switch-user step.
+          securityContext:
+            {{- include "csat.restrictedSecurityContext" 999 | nindent 12 }}
           resources:
             {{- toYaml .Values.mysql.resources | nindent 12 }}
           ports:
@@ -47,6 +59,13 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/mysql
+            # Writable scratch space for the read-only root filesystem: the
+            # server socket and pid file (used by the mysqladmin probes) and
+            # temp files.
+            - name: run
+              mountPath: /var/run/mysqld
+            - name: tmp
+              mountPath: /tmp
           # `mysqladmin ping` exits 0 whenever the server answers, even with
           # "Access denied", and 1 when it's down, so the probes need no
           # credentials (and the password stays out of the Pod spec).
@@ -66,6 +85,11 @@ spec:
             exec:
               command: ["mysqladmin", "ping"]
             periodSeconds: 10
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
   volumeClaimTemplates:
     - metadata:
         name: data
