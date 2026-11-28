@@ -117,7 +117,7 @@ Two more incidents live here — not platform bugs, but the chart's own behavior
 
 **Concept you need**: most DNS clients resolve a hostname fresh on every connection. nginx's `fastcgi_pass php:9000;` does **not** — nginx resolves that hostname **once, synchronously, at config-load time**, and never retries on its own afterward. If the DNS answer simply isn't ready yet at that exact instant (not actually broken — just not propagated yet), nginx crash-loops permanently, because there's no later retry to save it.
 
-**Fix in this chart**: a `busybox` initContainer (`kubernetes/chart/templates/nginx/deployment.yaml:37-43`) polls `nslookup php.<release-namespace>.svc.cluster.local.` (`php.csat.svc.cluster.local.`) in a loop until it succeeds, before the real nginx container ever starts — turning a one-shot race into a retry loop.
+**Fix in this chart**: a `busybox` initContainer (`kubernetes/chart/templates/nginx/deployment.yaml:40-49`) polls `nslookup php.<release-namespace>.svc.cluster.local.` (`php.csat.svc.cluster.local.`) in a loop until it succeeds, before the real nginx container ever starts — turning a one-shot race into a retry loop.
 
 **The trap when reading this symptom**: `kubectl logs <pod> -c wait-for-php-dns` showing a steady "waiting for php to resolve" means the initContainer is working exactly as designed — it is **not** evidence of a DNS outage. The far more common real cause, especially if `nginx` landed on a different node than `php`, is the Layer-3 network path (see the `host-gw`/CIDR cases above), not DNS or nginx at all. Once the actual network issue is fixed, this initContainer recovers **on its own** — no restart, no redeploy — because it's still polling the whole time.
 

@@ -21,7 +21,10 @@ A values file only needs to override what differs for that tier — `values-dev.
 
 ## Helpers
 
-`templates/_helpers.tpl` currently defines one named template, `csat.dbSecretName` — it resolves to `.Values.mysql.existingSecret` if set, else the fixed name `csat-db` (`_helpers.tpl:1-4`). Every template that needs the DB credentials Secret (`secret.yaml`, `mysql/statefulset.yaml`, `backend/deployment.yaml`, `backend/migrate-job.yaml`) calls `{{ include "csat.dbSecretName" . }}` rather than repeating that `default` logic — add new shared logic here rather than copy-pasting a snippet across multiple templates.
+`templates/_helpers.tpl` defines two named templates; add new shared logic here rather than copy-pasting a snippet across multiple templates.
+
+- **`csat.dbSecretName`** resolves to `.Values.mysql.existingSecret` if set, else the fixed name `csat-db` (`_helpers.tpl:1-4`). Every template that needs the DB credentials Secret (`secret.yaml`, `mysql/statefulset.yaml`, `backend/deployment.yaml`, `backend/migrate-job.yaml`) calls `{{ include "csat.dbSecretName" . }}` rather than repeating that `default` logic.
+- **`csat.restrictedSecurityContext`** takes a uid (`{{ include "csat.restrictedSecurityContext" 33 }}`) and renders the hardened container `securityContext` described in the next section (`_helpers.tpl:6-20`).
 
 ## Secrets: `existingSecret` vs. chart-created
 
@@ -32,7 +35,7 @@ A values file only needs to override what differs for that tier — `values-dev.
 
 ## Config: ConfigMap vs. Secret split
 
-`configmap.yaml` carries every *non-secret* setting the `php` container reads as environment variables (`APP_ENV`, `DB_NAME`, `DB_USER`, `DB_HOST`, `CORS_ALLOW_ORIGIN`) — `DB_HOST` is hardcoded to the literal `mysql` service name, not a value, for the same single-release-per-namespace reason as above. `DB_PASS` alone comes from the Secret (`backend/deployment.yaml:51-56`), injected via `secretKeyRef` rather than `envFrom`, so it never appears in a `kubectl describe`/manifest dump of the ConfigMap.
+`configmap.yaml` carries every *non-secret* setting the `php` container reads as environment variables (`APP_ENV`, `DB_NAME`, `DB_USER`, `DB_HOST`, `CORS_ALLOW_ORIGIN`) — `DB_HOST` is hardcoded to the literal `mysql` service name, not a value, for the same single-release-per-namespace reason as above. `DB_PASS` alone comes from the Secret (`backend/deployment.yaml:64-69`), injected via `secretKeyRef` rather than `envFrom`, so it never appears in a `kubectl describe`/manifest dump of the ConfigMap.
 
 `backend/deployment.yaml:25-28` hashes the ConfigMap's rendered content into a Pod template annotation (`checksum/config`) — environment variables are only read when a container starts, so without this, changing a ConfigMap value and running `helm upgrade` would silently leave old Pods running with stale config until something else happened to restart them. The checksum changes whenever the ConfigMap's content does, which changes the Pod template, which is what actually triggers the rollout.
 
@@ -42,6 +45,33 @@ All five pod templates (`php`, `nginx`, `web-user`, `mysql` and the `migrate` Jo
 
 This doesn't affect probes, Services, HPAs, PDBs or NetworkPolicies, which the kubelet and control plane handle without a token inside the pod, or the add-ons in `kube-system` (ingress-nginx, the ALB Controller, EBS CSI), which use their own ServiceAccounts. A pod that later needs the Kubernetes API should get its own ServiceAccount with only the RBAC it needs, and set `automountServiceAccountToken: true`.
 
+## Pod securityContext: non-root, read-only, no capabilities
+
+Every pod template sets `seccompProfile: RuntimeDefault` at the pod level, which applies the container runtime's default system-call filter. Containers that can run without root use the `csat.restrictedSecurityContext` helper, which meets the Kubernetes `restricted` Pod Security Standard and also makes the root filesystem read-only:
+
+| Container | Runs as | Writable mounts (`emptyDir`) |
+|---|---|---|
+| `php` and `migrate` | `www-data` (33) | `/var/www/api/var/log` (the app's log file), `/tmp` |
+| `mysql` | `mysql` (999), with pod `fsGroup: 999` | `/var/run/mysqld` (socket and pid file used by the probes), `/tmp`; data stays on the PVC |
+| `wait-for-mysql` (init) | `mysql` (999) | none |
+| `wait-for-php-dns` (init) | `nobody` (65534) | none |
+
+Each of these runs with `runAsNonRoot: true`, `allowPrivilegeEscalation: false` and `capabilities.drop: [ALL]`. A compromised process can't write to its own image, gain root or use a capability, and the `id` and `touch /x` checks below show it.
+
+`fsGroupChangePolicy: OnRootMismatch` on mysql makes the kubelet re-chown the data volume only when its root directory doesn't already belong to group 999, not on every start. php-fpm logs a notice at startup that the pool's `user`/`group` lines are ignored because the master isn't root. That's expected, since the whole process already runs as `www-data`.
+
+`nginx` and `web-user` only get `allowPrivilegeEscalation: false`. Both images run as root: stock nginx binds port 80 and then switches its workers to the `nginx` user, the prod web-user entrypoint writes `env.js` into the image's HTML directory, and the Vite dev image writes its cache under `/app`. Making them non-root needs image changes (an unprivileged nginx on 8080 and `env.js` on a writable mount), not just chart changes.
+
+To check, ask the API server which running pods would fail `restricted`, without enforcing anything:
+
+```bash
+kubectl label --dry-run=server --overwrite ns csat pod-security.kubernetes.io/enforce=restricted
+kubectl -n csat exec deploy/php -- id          # uid=33(www-data)
+kubectl -n csat exec deploy/php -- touch /x    # Read-only file system
+```
+
+The dry run currently lists only the `nginx` and `web-user` pods.
+
 ## Rolling update strategy
 
 `backend/deployment.yaml:9-17`, `nginx/deployment.yaml` and `frontend/deployment.yaml` all set `strategy.rollingUpdate` explicitly (`maxSurge: 1, maxUnavailable: 0`) rather than relying on the Deployment default of `25%/25%`. At a single replica those happen to round to the same effective behavior, which is exactly why leaving it implicit is a trap: it stops being zero-downtime the moment `replicas` (or the HPA) changes it to anything higher, since `25%` of a larger number stops rounding down to zero `maxUnavailable`. Being explicit means "always start the new Pod and wait for it to be Ready before removing the old one" holds regardless of replica count.
@@ -50,9 +80,9 @@ This doesn't affect probes, Services, HPAs, PDBs or NetworkPolicies, which the k
 
 ## Probes: readiness vs. liveness, chosen per failure mode
 
-- **`php`**: both probes are a plain TCP check on 9000 (`backend/deployment.yaml:57-66`) — php-fpm itself, not the app behind it.
-- **`nginx`**: readiness is an HTTP `GET /healthz` (end to end: nginx → php-fpm → app), liveness is a TCP check on nginx itself (`nginx/deployment.yaml:65-75`). The split is deliberate: traffic should only reach a Pod that can really serve a request (readiness), but restarting nginx wouldn't fix a broken `php` behind it, so liveness doesn't try to use the same end-to-end check.
-- **`mysql`**: a `startupProbe` (`mysqladmin ping`, up to 30 × 5s = 150s) gates both readiness and liveness until a slow first-time init finishes, specifically so a cold start can't get the container killed mid-init (`mysql/statefulset.yaml:56-68`). `mysqladmin ping` needs no credentials — it exits `0` even on "Access denied," and `1` only when the server isn't answering at all — which is why the Pod spec never needs to carry a password just to run these probes.
+- **`php`**: both probes are a plain TCP check on 9000 (`backend/deployment.yaml:70-79`) — php-fpm itself, not the app behind it.
+- **`nginx`**: readiness is an HTTP `GET /healthz` (end to end: nginx → php-fpm → app), liveness is a TCP check on nginx itself (`nginx/deployment.yaml:77-87`). The split is deliberate: traffic should only reach a Pod that can really serve a request (readiness), but restarting nginx wouldn't fix a broken `php` behind it, so liveness doesn't try to use the same end-to-end check.
+- **`mysql`**: a `startupProbe` (`mysqladmin ping`, up to 30 × 5s = 150s) gates both readiness and liveness until a slow first-time init finishes, specifically so a cold start can't get the container killed mid-init (`mysql/statefulset.yaml:75-87`). `mysqladmin ping` needs no credentials — it exits `0` even on "Access denied," and `1` only when the server isn't answering at all — which is why the Pod spec never needs to carry a password just to run these probes.
 
 ## Autoscaling: `replicas` vs. HPA, never both active
 
