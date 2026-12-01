@@ -15,15 +15,15 @@ FROM base AS build
 
 RUN npm run build
 
-FROM nginx:1.25.5-alpine AS prod
+# Non-root nginx (uid 101, port 8080), same as docker/nginx/Dockerfile. The
+# build also runs as uid 101 here, hence --chmod instead of RUN chmod.
+FROM nginxinc/nginx-unprivileged:1.25.5-alpine AS prod
 
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY docker/web-user/nginx.conf /etc/nginx/conf.d/default.conf
-COPY docker/web-user/generate-env.sh /docker-entrypoint.d/40-generate-env.sh
+COPY --chmod=755 docker/web-user/generate-env.sh /docker-entrypoint.d/40-generate-env.sh
 
-RUN chmod +x /docker-entrypoint.d/40-generate-env.sh
-
-EXPOSE 80
+EXPOSE 8080
 
 # dev: the vite dev server. Last stage, so a plain untargeted build defaults
 # here — matches every existing build command in this repo.
