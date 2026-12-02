@@ -1,6 +1,6 @@
 # frontend.containerPort must match whichever image is configured: the dev
 # image runs the Vite dev server (5173, no command override needed — vite.config.ts
-# already sets server.host/port), the static prod image runs nginx (80).
+# already sets server.host/port), the static prod image runs unprivileged nginx (8080).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,11 +32,19 @@ spec:
         - name: web-user
           image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
           imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
-          # Partial, for the same reason as templates/nginx/deployment.yaml:
-          # both images (prod nginx on port 80, dev Vite) run as root and
-          # write inside the image (env.js, Vite's cache).
+          # frontend.unprivileged picks per image: the prod image is
+          # unprivileged nginx (uid 101, writes only env.js and its temp files
+          # to /tmp); the Vite dev image runs as root and writes its cache
+          # under /app, so it only gets privilege escalation blocked.
           securityContext:
+            {{- if .Values.frontend.unprivileged }}
+            {{- include "csat.restrictedSecurityContext" 101 | nindent 12 }}
+            {{- else }}
             allowPrivilegeEscalation: false
+            {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
           ports:
@@ -62,3 +70,6 @@ spec:
               port: {{ .Values.frontend.containerPort }}
             initialDelaySeconds: 15
             periodSeconds: 10
+      volumes:
+        - name: tmp
+          emptyDir: {}

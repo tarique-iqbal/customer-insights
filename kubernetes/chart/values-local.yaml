@@ -26,7 +26,7 @@ backend:
   # (CVE-2026-109618/109619, unauthenticated RCE).
   image:
     repository: ghcr.io/tarique-iqbal/customer-insights/csat-php
-    tag: "51356eac73c585f0c316c95f7c8bf701279c0fcf"
+    tag: "c27ca481d478324f68feb3f1a9c00ba61e3f1321"
 nginx:
   autoscaling:
     enabled: true
@@ -34,7 +34,7 @@ nginx:
   # and move together.
   image:
     repository: ghcr.io/tarique-iqbal/customer-insights/csat-nginx
-    tag: "51356eac73c585f0c316c95f7c8bf701279c0fcf"
+    tag: "c27ca481d478324f68feb3f1a9c00ba61e3f1321"
 # *.localtest.me resolves to 127.0.0.1 by design (a public DNS wildcard), so
 # these work with no /etc/hosts edit.
 api:
@@ -47,8 +47,9 @@ frontend:
   # above is injected at runtime via env.js.
   image:
     repository: ghcr.io/tarique-iqbal/customer-insights/csat-web-user
-    tag: "75a39ce9e6fdfe5b462a948a1dc31e9da4608d8a"
-  containerPort: 80
+    tag: "c27ca481d478324f68feb3f1a9c00ba61e3f1321"
+  containerPort: 8080
+  unprivileged: true
 ingress:
   enabled: true
   apiHost: api.localtest.me

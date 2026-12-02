@@ -72,6 +72,9 @@ nginx:
     tag: local
     pullPolicy: IfNotPresent
   replicas: 1
+  # The port the image's nginx listens on (unprivileged, so not 80). The
+  # Service and Ingress stay on 80.
+  containerPort: 8080
   service:
     type: ClusterIP
     nodePort: null
@@ -96,8 +99,12 @@ frontend:
     pullPolicy: IfNotPresent
   replicas: 1
   # The dev image runs the Vite dev server (5173); the static prod image runs
-  # nginx (80). This must match whichever one containerPort/image point at.
+  # unprivileged nginx (8080). This must match whichever one
+  # containerPort/image point at.
   containerPort: 5173
+  # true only for the prod image: runs it as uid 101 with a read-only root
+  # filesystem. The dev image runs as root and writes under /app.
+  unprivileged: false
   # Browser-facing URL: it must resolve from the developer's machine, not from
   # inside the cluster.
   apiUrl: http://localhost:8080

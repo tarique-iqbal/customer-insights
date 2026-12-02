@@ -7,8 +7,10 @@ spec:
   selector:
     app: nginx
   ports:
+    # The Service (and so the Ingress) stays on 80 and forwards to the
+    # container's unprivileged port.
     - port: 80
-      targetPort: 80
+      targetPort: {{ .Values.nginx.containerPort }}
       {{- if eq .Values.nginx.service.type "NodePort" }}
       nodePort: {{ .Values.nginx.service.nodePort }}
       {{- end }}
