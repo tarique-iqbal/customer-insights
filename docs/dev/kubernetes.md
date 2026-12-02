@@ -38,7 +38,7 @@ If a deployed nginx Pod is stuck at `Init:0/1`, check this initContainer's logs 
 
 ## Behavioral fix: zero-downtime rollout
 
-`nginx`'s Deployment sets `strategy.rollingUpdate.maxSurge: 1, maxUnavailable: 0` (`templates/nginx/deployment.yaml:22-26`) and a `preStop` hook that sleeps 5 seconds before the container receives `SIGTERM` (`templates/nginx/deployment.yaml:70-73`). The hook exists because nginx stops accepting connections almost immediately on `SIGTERM`, which can race ahead of ingress-nginx/kube-proxy actually removing the terminating Pod from the Service's endpoint list — without the delay, a request can land on a Pod that's already stopped listening. This was verified against a live cluster, not assumed: a rollout dropped 3 requests out of 200 without the `preStop` delay, and 0 out of 200 with it.
+`nginx`'s Deployment sets `strategy.rollingUpdate.maxSurge: 1, maxUnavailable: 0` (`templates/nginx/deployment.yaml:22-26`) and a `preStop` hook that sleeps 5 seconds before the container receives `SIGTERM` (`templates/nginx/deployment.yaml:71-74`). The hook exists because nginx stops accepting connections almost immediately on `SIGTERM`, which can race ahead of ingress-nginx/kube-proxy actually removing the terminating Pod from the Service's endpoint list — without the delay, a request can land on a Pod that's already stopped listening. This was verified against a live cluster, not assumed: a rollout dropped 3 requests out of 200 without the `preStop` delay, and 0 out of 200 with it.
 
 ## The hook that silently never runs
 

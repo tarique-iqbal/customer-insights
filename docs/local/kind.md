@@ -53,7 +53,7 @@ Every later deploy can use a plain `helm upgrade` (below). Then verify per the V
 - **Browser-facing URLs to match**: `api.corsAllowOrigin: http://app.localtest.me` so the API accepts the app's requests, and `frontend.apiUrl: http://api.localtest.me`, which the web-user container injects at runtime via `env.js`.
 - **Autoscaling enabled** for `backend`, `nginx`, and `frontend` — this is the one tier where the HPAs are actually exercised day to day, since kind is where load-testing a scale event is cheap to try.
 - **CI-published prod images, pinned to a verified commit SHA** for `backend.image`, `nginx.image` and `frontend.image` — the chart's own default (`values.yaml`) points at `:local` tags for images you build yourself; this file switches the cluster to the already-verified images CI publishes instead. Each pin is a manual, static reference — it doesn't auto-update, so bump it after a push you've actually checked.
-- **`frontend.containerPort: 80`** — the prod web-user image is nginx serving the static build on port 80, not the Vite dev server on 5173 that `values.yaml`'s default assumes.
+- **`frontend.containerPort: 8080` and `frontend.unprivileged: true`** — the prod web-user image is unprivileged nginx serving the static build on port 8080 as uid 101, not the Vite dev server on 5173 (run as root) that `values.yaml`'s default assumes.
 - **Throwaway MySQL credentials** — the same values `compose.yml` uses, meant for local development only (see `docs/helm.md`'s Secrets section for the `existingSecret` mechanism a real environment uses instead).
 
 ## Deploying a change
@@ -66,7 +66,7 @@ helm upgrade csat kubernetes/chart -n csat -f kubernetes/chart/values-local.yaml
   --wait --timeout 3m
 ```
 
-For nginx, use `--set nginx.image.repository=csat-nginx --set nginx.image.tag=local`. For frontend, the image's build target matters too: an untargeted build of `docker/web-user/Dockerfile` produces the Vite **dev** image on port 5173, while `values-local.yaml` sets `containerPort: 80` for the prod image. Either build with `--target prod`, or also pass `--set frontend.containerPort=5173`, or the Pod never becomes Ready.
+For nginx, use `--set nginx.image.repository=csat-nginx --set nginx.image.tag=local`. For frontend, the image's build target matters too: an untargeted build of `docker/web-user/Dockerfile` produces the Vite **dev** image on port 5173, while `values-local.yaml` sets `containerPort: 8080` and `unprivileged: true` for the prod image. Either build with `--target prod`, or also pass `--set frontend.containerPort=5173 --set frontend.unprivileged=false`, or the Pod never becomes Ready.
 
 ## Verifying
 

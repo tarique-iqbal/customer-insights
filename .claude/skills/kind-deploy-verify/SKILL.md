@@ -24,7 +24,7 @@ Only rebuild the component(s) that actually changed — rebuilding and reloading
 | nginx | `docker build -t csat-nginx:local docker/nginx` | `kind load docker-image csat-nginx:local --name csat` | `nginx` |
 | web-user (frontend) | `docker build -t csat-web-user:local -f docker/web-user/Dockerfile .` | `kind load docker-image csat-web-user:local --name csat` | `web-user` |
 
-For php and web-user, an untargeted build (no `--target`) produces the `dev` stage by design — that's the one with xdebug/test tooling or the Vite dev server, matching what every other build command in this repo expects. Only pass `--target prod` if you specifically mean to test the production image (check with the user first — that image behaves differently, e.g. web-user serves a static build on port 80, not the dev server on 5173).
+For php and web-user, an untargeted build (no `--target`) produces the `dev` stage by design — that's the one with xdebug/test tooling or the Vite dev server, matching what every other build command in this repo expects. Only pass `--target prod` if you specifically mean to test the production image (check with the user first — that image behaves differently, e.g. web-user serves a static build on port 8080 as a non-root user, not the dev server on 5173).
 
 After loading, restart the Deployment and wait for it to actually be ready **before touching Helm**:
 
@@ -53,7 +53,7 @@ helm upgrade csat kubernetes/chart -n csat -f kubernetes/chart/values-local.yaml
   --wait --timeout 3m
 ```
 
-(substitute `nginx` with `csat-nginx`, or `frontend` with `csat-web-user`, as appropriate). For `frontend`, an untargeted build is the Vite dev image on port 5173 while `values-local.yaml` sets `containerPort: 80` for the prod image, so also pass `--set frontend.containerPort=5173` (or build with `--target prod`), or the Pod never becomes Ready.
+(substitute `nginx` with `csat-nginx`, or `frontend` with `csat-web-user`, as appropriate). For `frontend`, an untargeted build is the Vite dev image on port 5173 while `values-local.yaml` sets `containerPort: 8080` and `unprivileged: true` for the prod image, so also pass `--set frontend.containerPort=5173 --set frontend.unprivileged=false` (or build with `--target prod`), or the Pod never becomes Ready.
 
 ## Step 3: lint, preview, then apply
 

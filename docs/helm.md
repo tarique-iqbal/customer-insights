@@ -55,12 +55,16 @@ Every pod template sets `seccompProfile: RuntimeDefault` at the pod level, which
 | `mysql` | `mysql` (999), with pod `fsGroup: 999` | `/var/run/mysqld` (socket and pid file used by the probes), `/tmp`; data stays on the PVC |
 | `wait-for-mysql` (init) | `mysql` (999) | none |
 | `wait-for-php-dns` (init) | `nobody` (65534) | none |
+| `nginx` | `nginx` (101) | `/tmp` (pid file and nginx's temp paths) |
+| `web-user`, prod image (`frontend.unprivileged: true`) | `nginx` (101) | `/tmp` (also holds the generated `env.js`) |
 
 Each of these runs with `runAsNonRoot: true`, `allowPrivilegeEscalation: false` and `capabilities.drop: [ALL]`. A compromised process can't write to its own image, gain root or use a capability, and the `id` and `touch /x` checks below show it.
 
 `fsGroupChangePolicy: OnRootMismatch` on mysql makes the kubelet re-chown the data volume only when its root directory doesn't already belong to group 999, not on every start. php-fpm logs a notice at startup that the pool's `user`/`group` lines are ignored because the master isn't root. That's expected, since the whole process already runs as `www-data`.
 
-`nginx` and `web-user` only get `allowPrivilegeEscalation: false`. Both images run as root: stock nginx binds port 80 and then switches its workers to the `nginx` user, the prod web-user entrypoint writes `env.js` into the image's HTML directory, and the Vite dev image writes its cache under `/app`. Making them non-root needs image changes (an unprivileged nginx on 8080 and `env.js` on a writable mount), not just chart changes.
+Both nginx-based images build on `nginxinc/nginx-unprivileged`, the nginx project's non-root build. A non-root process can't bind ports below 1024, so nginx listens on 8080 (`nginx.containerPort`, `frontend.containerPort` in the tier files). The `nginx` Service keeps port 80 and forwards to 8080, so the Ingress is unaffected. The prod web-user entrypoint writes `env.js` to `/tmp`, and its `nginx.conf` serves `/env.js` from there with `Cache-Control: no-store`.
+
+`frontend.unprivileged` exists because one template serves two images. The Vite dev image (`values.yaml`'s default) runs as root and writes its cache under `/app`, so with `unprivileged: false` it only gets `allowPrivilegeEscalation: false`. Every tier file runs the prod image and sets it to `true`.
 
 To check, ask the API server which running pods would fail `restricted`, without enforcing anything:
 
@@ -70,7 +74,7 @@ kubectl -n csat exec deploy/php -- id          # uid=33(www-data)
 kubectl -n csat exec deploy/php -- touch /x    # Read-only file system
 ```
 
-The dry run currently lists only the `nginx` and `web-user` pods.
+With the prod web-user image the dry run reports no violations. With the Vite dev image it lists the `web-user` pod.
 
 ## Rolling update strategy
 
@@ -81,7 +85,7 @@ The dry run currently lists only the `nginx` and `web-user` pods.
 ## Probes: readiness vs. liveness, chosen per failure mode
 
 - **`php`**: both probes are a plain TCP check on 9000 (`backend/deployment.yaml:70-79`) — php-fpm itself, not the app behind it.
-- **`nginx`**: readiness is an HTTP `GET /healthz` (end to end: nginx → php-fpm → app), liveness is a TCP check on nginx itself (`nginx/deployment.yaml:77-87`). The split is deliberate: traffic should only reach a Pod that can really serve a request (readiness), but restarting nginx wouldn't fix a broken `php` behind it, so liveness doesn't try to use the same end-to-end check.
+- **`nginx`**: readiness is an HTTP `GET /healthz` (end to end: nginx → php-fpm → app), liveness is a TCP check on nginx itself (`nginx/deployment.yaml:78-88`). The split is deliberate: traffic should only reach a Pod that can really serve a request (readiness), but restarting nginx wouldn't fix a broken `php` behind it, so liveness doesn't try to use the same end-to-end check.
 - **`mysql`**: a `startupProbe` (`mysqladmin ping`, up to 30 × 5s = 150s) gates both readiness and liveness until a slow first-time init finishes, specifically so a cold start can't get the container killed mid-init (`mysql/statefulset.yaml:75-87`). `mysqladmin ping` needs no credentials — it exits `0` even on "Access denied," and `1` only when the server isn't answering at all — which is why the Pod spec never needs to carry a password just to run these probes.
 
 ## Autoscaling: `replicas` vs. HPA, never both active
