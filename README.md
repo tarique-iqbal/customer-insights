@@ -2,6 +2,8 @@
 
 [![CI (api-service)](https://github.com/tarique-iqbal/customer-insights/actions/workflows/ci-api.yml/badge.svg)](https://github.com/tarique-iqbal/customer-insights/actions/workflows/ci-api.yml)
 [![CI (web-user)](https://github.com/tarique-iqbal/customer-insights/actions/workflows/ci-client.yml/badge.svg)](https://github.com/tarique-iqbal/customer-insights/actions/workflows/ci-client.yml)
+[![CI (Helm chart)](https://github.com/tarique-iqbal/customer-insights/actions/workflows/ci-chart.yml/badge.svg)](https://github.com/tarique-iqbal/customer-insights/actions/workflows/ci-chart.yml)
+[![CI (Terraform)](https://github.com/tarique-iqbal/customer-insights/actions/workflows/ci-terraform.yml/badge.svg)](https://github.com/tarique-iqbal/customer-insights/actions/workflows/ci-terraform.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Customer Satisfaction Score (CSAT) is a key performance indicator that measures how satisfied customers are with a company's products, services, or experiences.
@@ -31,9 +33,9 @@ This repo has two independent apps that talk to each other purely over HTTP — 
 | | `react-hook-form` + `zod`, `@tanstack/react-query` |
 | | Vitest + Testing Library, ESLint |
 | DevOps / Infrastructure | Docker Compose (`php`, `nginx`, `mysql`, `web-user` services) — local app dev |
-| | Kubernetes (Helm chart, `kubernetes/chart/`) — HPA, PodDisruptionBudgets, zero-downtime rollouts; local via [kind](https://kind.sigs.k8s.io/) |
+| | Kubernetes (Helm chart, `kubernetes/chart/`) — HPA, PodDisruptionBudgets, zero-downtime rollouts, NetworkPolicies, hardened pods (non-root, read-only root filesystem, `restricted` Pod Security Standard); local via [kind](https://kind.sigs.k8s.io/) |
 | | Terraform — Dev: `terraform/dev/`, self-managed k3s on EC2 (ephemeral); Staging: `terraform/staging/`, AWS EKS with private subnets, IRSA, and the AWS Load Balancer Controller |
-| | GitHub Actions CI, images published to GHCR |
+| | GitHub Actions — CI for both apps, the Helm chart and Terraform; images published to GHCR; one-click pin bump and staging deploy via GitHub OIDC (no stored AWS keys) |
 
 ## Project Structure
 
@@ -75,11 +77,13 @@ customer-insights/
 │   └── vite.config.ts
 ├── docker/                    # Dockerfiles (php, nginx, web-user)
 ├── kubernetes/
-│   └── chart/                 # Helm chart — Deployments, HPA, PDBs, Ingress
+│   ├── chart/                 # Helm chart — Deployments, MySQL StatefulSet, migrate Job, HPA, PDBs, NetworkPolicies, Ingress
+│   └── kind-config.yaml       # Local kind cluster (ingress-ready node, host ports 80/443)
 ├── terraform/
 │   ├── dev/                   # k3s on EC2 (ephemeral: deploy → test → destroy)
 │   └── staging/               # AWS EKS (private subnets, IRSA, ALB Controller)
 ├── docs/                      # Reference docs — API, Helm, deployments
+├── .github/workflows/         # CI (api, web-user, chart, Terraform), pin bump, staging deploy
 ├── compose.yml
 ├── Makefile
 ├── .gitignore
@@ -107,7 +111,11 @@ See each app's own commands (single test/file runs, migrations, linting, etc.) i
 ## Testing & CI
 
 - `api-service`: PHPUnit (`Unit`, `Integration`, `Functional`), PHPStan, PHP-CS-Fixer — see `.github/workflows/ci-api.yml`.
-- `web-user`: Vitest, ESLint — see `.github/workflows/ci-client.yml`.
+- `web-user`: Vitest, ESLint, production build — see `.github/workflows/ci-client.yml`.
+- Helm chart: `helm lint`, plus every tier's rendered manifests checked against the Kubernetes API schema with kubeconform — see `.github/workflows/ci-chart.yml`.
+- Terraform: `fmt -check` and `validate` for `dev` and `staging`, with no AWS credentials — see `.github/workflows/ci-terraform.yml`.
+
+Both app workflows publish their images to GHCR, tagged by commit SHA. Two manual workflows ship them: `bump-pin.yml` sets the pinned SHA of one image (or all three) in all three values files, and `deploy-staging.yml` runs `helm upgrade` against the staging cluster and then verifies it through the ALB.
 
 ## Deployments
 
@@ -119,7 +127,7 @@ See each app's own commands (single test/file runs, migrations, linting, etc.) i
   - [terraform.md](docs/dev/terraform.md)
   - [kubernetes.md](docs/dev/kubernetes.md)
   - [debugging.md](docs/dev/debugging.md)
-- **Staging**: managed AWS EKS cluster provisioned by `terraform/staging/` — private node subnets behind a NAT Gateway, IRSA for the EBS CSI driver and the AWS Load Balancer Controller. See:
+- **Staging**: managed AWS EKS cluster provisioned by `terraform/staging/` — private node subnets behind a NAT Gateway, IRSA for the EBS CSI driver and the AWS Load Balancer Controller. Deployed from GitHub Actions (`deploy-staging.yml`, authenticated via GitHub OIDC) or by hand. See:
   - [aws.md](docs/staging/aws.md)
   - [terraform.md](docs/staging/terraform.md)
   - [kubernetes.md](docs/staging/kubernetes.md)
@@ -129,7 +137,5 @@ See [deploy.md](docs/deploy.md) for the cross-tier workflow to ship a change (pu
 
 ## Roadmap Ahead
 
-- [ ] **Orchestration** — Kubernetes for auto-scaling, self-healing, and zero-downtime updates
-  - [ ] Production: managed EKS, Amazon RDS for MySQL, Cluster Autoscaler/Karpenter, `cert-manager`/ACM for TLS — not yet started
-- [ ] **Infrastructure as Code** — Terraform for reproducible cloud infrastructure
-  - [ ] Production: not yet started
+- [ ] **Production tier** — managed EKS, Amazon RDS for MySQL, Cluster Autoscaler/Karpenter, `cert-manager`/ACM for TLS
+- [ ] **Production infrastructure as code** — Terraform for that tier
