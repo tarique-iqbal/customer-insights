@@ -19,7 +19,7 @@ variable "vpc_cidr" {
 variable "kubernetes_version" {
   description = "EKS control-plane version. Must be in EKS standard support (extended support bills extra) — check https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html before bumping."
   type        = string
-  default     = "1.34"
+  default     = "1.35"
 }
 
 variable "node_instance_type" {

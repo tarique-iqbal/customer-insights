@@ -168,6 +168,14 @@ resource "aws_eks_cluster" "this" {
     authentication_mode = "API_AND_CONFIG_MAP"
   }
 
+  # STANDARD: at the end of a version's standard support EKS upgrades the
+  # cluster to the next version instead of moving it to extended support,
+  # which bills several times the normal hourly rate. Only settable while
+  # the cluster runs a version in standard support.
+  upgrade_policy {
+    support_type = "STANDARD"
+  }
+
   depends_on = [aws_iam_role_policy_attachment.cluster]
 
   tags = local.common_tags
@@ -275,6 +283,9 @@ resource "aws_eks_node_group" "this" {
   subnet_ids     = aws_subnet.private[*].id
   instance_types = [var.node_instance_type]
   ami_type       = "AL2023_x86_64_STANDARD"
+  # Track the control plane: without this, the node group keeps the version
+  # it was created with and a cluster upgrade never reaches the nodes.
+  version = aws_eks_cluster.this.version
 
   scaling_config {
     desired_size = var.node_desired_size
