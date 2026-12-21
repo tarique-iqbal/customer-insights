@@ -58,6 +58,6 @@ The `php`, `nginx` and `web-user` PDBs use `maxUnavailable: 1` (mysql has none) 
 
 ## Verify for real, not just "helm reported success"
 
-`run.sh`'s final step curls three endpoints — `/healthz`, `/api/static-pages` (DB-backed), and the web app root — and treats a non-matching HTTP status as a hard failure (`run.sh:139-162`), rather than trusting Helm's own `--wait` success. A Pod reaching `Running`/`Ready` only proves the container started and passed its probes, not that the whole request path (ingress → nginx → php-fpm → MySQL) actually works end to end — the DNS-race and host-gw incidents above both happened well after Helm itself reported success.
+`run.sh`'s final step curls three endpoints — `/healthz`, `/api/static-pages` (DB-backed), and the web app root — and treats a non-matching HTTP status as a hard failure (`run.sh:139-163`), rather than trusting Helm's own `--wait` success. A Pod reaching `Running`/`Ready` only proves the container started and passed its probes, not that the whole request path (ingress → nginx → php-fpm → MySQL) actually works end to end — the DNS-race and host-gw incidents above both happened well after Helm itself reported success.
 
 For the full command-by-command troubleshooting checklist (confirming both nodes joined, testing cross-node pod connectivity without a false-negative-prone `hostNetwork` debug pod, etc.), see `.claude/skills/dev-deploy-verify/SKILL.md` — it's written as a repeatable runbook rather than prose, so it isn't duplicated here.

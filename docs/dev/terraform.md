@@ -26,14 +26,14 @@ No remote backend, by design (`providers.tf:15-20`): long-lived infrastructure n
 
 Every variable in `variables.tf` documents its own "why" in its `description` rather than relying on a separate doc staying in sync — worth reading directly rather than duplicating here, but the two most consequential defaults:
 
-- `instance_type` defaults to `t3.medium`, not a Free-Tier type — see `docs/dev/aws.md`'s Instances section for the OOMKilled-MySQL reasoning behind that.
+- `instance_type` defaults to `t3.medium`, not a Free-Tier type — see `docs/dev/aws.md`'s Instances section for the OOMKilled-MySQL reasoning behind that. If your AWS identity denies `t3.medium`, set `instance_type = "t3.small"` in `terraform.tfvars`; that size also runs the full tier (same section).
 - `allowed_admin_cidr` defaults to `0.0.0.0/0` (open) — intentionally permissive out of the box since this is a throwaway environment, but the description says to narrow it, and `terraform.tfvars.example` repeats that as a comment so it isn't missed.
 
 `name` (default `csat-dev`) prefixes every resource's `Name` tag, specifically so these resources are never visually confused with the separate, not-yet-built production Terraform root module.
 
 ## Templating user-data
 
-`main.tf:294-297` and `320-324` pass version/IP/key values into `user-data/*.sh.tpl` via `templatefile()`, rather than hardcoding them into the scripts — this is what lets the same scripts serve any run of `terraform apply` without editing shell code by hand.
+`main.tf:293-296` and `319-323` pass version/IP/key values into `user-data/*.sh.tpl` via `templatefile()`, rather than hardcoding them into the scripts — this is what lets the same scripts serve any run of `terraform apply` without editing shell code by hand.
 
 **If you edit a `user-data/*.sh.tpl` file yourself**: IMDSv2 is enforced on this account. A plain, unauthenticated `curl http://169.254.169.254/...` doesn't error — it silently returns nothing, which once turned `--tls-san "$PUBLIC_IP"` into a no-op with no indication anything was wrong, because the cert still got issued (just without covering the public IP). `control-plane.sh.tpl` is the only script that reads metadata today (the worker gets everything it needs from `templatefile()` and the control plane), and any script that does should follow this pattern rather than assume a bare `curl` is safe:
 
