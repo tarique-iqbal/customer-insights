@@ -33,7 +33,7 @@ This repo has two independent apps that talk to each other purely over HTTP — 
 | | `react-hook-form` + `zod`, `@tanstack/react-query` |
 | | Vitest + Testing Library, ESLint |
 | DevOps / Infrastructure | Docker Compose (`php`, `nginx`, `mysql`, `web-user` services) — local app dev |
-| | Kubernetes (Helm chart, `kubernetes/chart/`) — HPA, PodDisruptionBudgets, zero-downtime rollouts, NetworkPolicies, hardened pods (non-root, read-only root filesystem, `restricted` Pod Security Standard); local via [kind](https://kind.sigs.k8s.io/) |
+| | Kubernetes (Helm chart, `kubernetes/chart/`) — HPA, PodDisruptionBudgets, zero-downtime rollouts, NetworkPolicies (enforced on dev), hardened pods (non-root, read-only root filesystem) that meet the `restricted` Pod Security Standard; local via [kind](https://kind.sigs.k8s.io/) |
 | | Terraform — Dev: `terraform/dev/`, self-managed k3s on EC2 (ephemeral); Staging: `terraform/staging/`, AWS EKS with private subnets, IRSA, and the AWS Load Balancer Controller |
 | | GitHub Actions — CI for both apps, the Helm chart and Terraform; images published to GHCR; one-click pin bump and staging deploy via GitHub OIDC (no stored AWS keys) |
 
@@ -137,5 +137,5 @@ See [deploy.md](docs/deploy.md) for the cross-tier workflow to ship a change (pu
 
 ## Roadmap Ahead
 
-- [ ] **Production tier** — managed EKS, Amazon RDS for MySQL, Cluster Autoscaler/Karpenter, `cert-manager`/ACM for TLS
+- [ ] **Production tier** — managed EKS, RDS for MySQL, Cluster Autoscaler/Karpenter, `cert-manager`/ACM for TLS
 - [ ] **Production infrastructure as code** — Terraform for that tier
