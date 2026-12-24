@@ -78,6 +78,9 @@ nginx:
   service:
     type: ClusterIP
     nodePort: null
+    # Per-Service annotations, e.g. the AWS Load Balancer Controller's
+    # health-check settings for this Service's target group (staging).
+    annotations: {}
   # Just a reverse proxy to php — lightweight.
   resources:
     requests:

@@ -37,6 +37,13 @@ backend:
     limits:
       memory: 160Mi
 nginx:
+  # The ALB health-checks each target group with GET / by default. The API
+  # answers / with 404, so its targets would stay unhealthy and the ALB could
+  # only reach them through fail-open; /healthz returns 200. Set per Service,
+  # so web-user's target group keeps checking /.
+  service:
+    annotations:
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
   # Built by the same publish job as backend.image, so the two share a SHA
   # and move together.
   image:
