@@ -108,6 +108,23 @@ kubectl logs -n kube-system -l app.kubernetes.io/name=aws-load-balancer-controll
 
 **How to tell this apart from a real failure**: if a manual re-check (`terraform/staging/verify.sh <alb-hostname>`, no redeploy, no fix) succeeds shortly after a verification failure with nothing else having changed, suspect this race before anything else — especially right after a *brand-new* ALB/target-group is created (a redeploy reusing an existing, already-warm target group is much less likely to show it).
 
+### Case: the API's target group stays `unhealthy`, yet every request succeeds
+
+**Concept you need**: the AWS Load Balancer Controller creates one target group per backend Service, and each one health-checks its targets with `GET /` expecting `200` unless told otherwise. When *every* target in a group is unhealthy, the ALB "fails open" and routes to all of them anyway, so requests keep succeeding and nothing in a curl check shows the problem.
+
+**What happens**: the API's nginx has no route at `/` and answers it with `404` (only `/healthz` and `/api/*` exist), so with the default check its target group never turns healthy: `describe-target-health` shows `unhealthy` with reason `Target.ResponseCodeMismatch`, while `verify.sh` passes because of fail-open. web-user's group is unaffected, because the SPA serves `/` with `200`. The cost is real even though traffic flows: the ALB can't tell a broken API Pod from a working one, so it can't steer requests away from a bad Pod during a rollout or an HPA scale-up.
+
+**Fix**: point that one target group's check at a path that returns `200`. The controller reads `alb.ingress.kubernetes.io/healthcheck-*` annotations from the backend **Service** before the Ingress, so a Service-level annotation changes only that backend's target group. `values-staging.yaml` sets `alb.ingress.kubernetes.io/healthcheck-path: /healthz` under `nginx.service.annotations`, which `templates/nginx/service.yaml` renders. Setting it on the Ingress instead would apply `/healthz` to web-user's group too, where it isn't a real route. Check after a deploy:
+
+```bash
+for tg in $(aws elbv2 describe-target-groups --query "TargetGroups[?starts_with(TargetGroupName,'k8s-csat')].TargetGroupArn" --output text); do
+  aws elbv2 describe-target-groups --target-group-arns "$tg" --query 'TargetGroups[0].[TargetGroupName,HealthCheckPath]' --output text
+  aws elbv2 describe-target-health --target-group-arn "$tg" --query 'TargetHealthDescriptions[].[Target.Id,TargetHealth.State,TargetHealth.Reason]' --output text
+done
+```
+
+Both groups should show `healthy`. After changing the path, a target needs two passing checks (15 s apart by default) before it flips.
+
 ## Tearing this down: two failure modes that only show up on `terraform destroy`
 
 Everything above happens on the way up. These two only happen on the way down, and both are structural — not a one-off leftover to clean up once, but something to expect on *every* destroy run by an identity without IAM detach/delete actions.
@@ -146,6 +163,7 @@ Everything above happens on the way up. These two only happen on the way down, a
 | A controller Pod logs its own `AccessDenied` | Check the IRSA chain (ServiceAccount annotation → OIDC → role trust → role policy), not the Pod spec | Layer 3 |
 | Pods "missing" from an expected namespace | `kubectl get ns`, `helm list -A` — same as the dev-tier case | Layer 4 |
 | One endpoint fails right after a new ALB appears, passes on manual re-check moments later | Suspect ALB target-group warmup, not a real bug — re-check before changing anything | Layer 5 |
+| A target group shows `unhealthy` / `ResponseCodeMismatch` but requests still succeed | The group's health-check path returns non-`200`; the ALB is failing open. Set `healthcheck-path` on that backend's Service | Unhealthy-target-group case |
 | `terraform destroy` fails detaching the Internet Gateway | Check for a still-live ALB with public ENIs in the VPC first | ALB-blocks-IGW case |
 | `terraform destroy` fails `iam:DetachRolePolicy` on every IAM resource it created | `terraform state rm` them and destroy the rest; re-import only the ones that actually need it | Can't-delete-IAM case |
 

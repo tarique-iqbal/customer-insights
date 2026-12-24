@@ -116,9 +116,11 @@ helm template csat kubernetes/chart -n csat -f kubernetes/chart/values-local.yam
 
 ## Ingress: one template, per-tier className/annotations
 
-`templates/ingress.yaml` is shared across every tier; only `ingress.enabled`, `ingress.className`, the two hostnames, and an optional `ingress.annotations` map vary per values file (`values.yaml:122-133` disables it and defaults `className: nginx` with no annotations; `values-local.yaml` enables it with `*.localtest.me` hostnames; `values-dev.yaml` enables it with nip.io hostnames; `values-staging.yaml` sets `className: alb` plus the AWS Load Balancer Controller's required `alb.ingress.kubernetes.io/{scheme,target-type}` keys via that annotations map).
+`templates/ingress.yaml` is shared across every tier; only `ingress.enabled`, `ingress.className`, the two hostnames, and an optional `ingress.annotations` map vary per values file (`values.yaml:135-143` disables it and defaults `className: nginx` with no annotations; `values-local.yaml` enables it with `*.localtest.me` hostnames; `values-dev.yaml` enables it with nip.io hostnames; `values-staging.yaml` sets `className: alb` plus the AWS Load Balancer Controller's required `alb.ingress.kubernetes.io/{scheme,target-type}` keys via that annotations map).
 
 The `{{- with .Values.ingress.annotations }}` block (`ingress.yaml:11-14`) carries the ALB Controller's keys and renders nothing when the map is empty. ingress-nginx (kind/dev) needs no annotations, so `local` and `dev` render no `annotations:` key at all.
+
+Settings that belong to one backend rather than the whole Ingress go on that backend's Service. `nginx.service.annotations` (empty by default) is rendered onto the `nginx` Service the same way; `values-staging.yaml` uses it for `alb.ingress.kubernetes.io/healthcheck-path: /healthz`, because the ALB Controller reads health-check annotations from the Service first and the API answers `/` with `404`. web-user's target group keeps the default `/`. See `docs/staging/debugging.md` for the symptom.
 
 ## NetworkPolicy: least-privilege segmentation between workloads, where it's actually enforced
 

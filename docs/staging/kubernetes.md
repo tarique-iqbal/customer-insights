@@ -14,6 +14,8 @@ Every Pod here gets a real, routable VPC IP directly from the AWS VPC CNI (`aws-
 
 `terraform/dev` installs ingress-nginx in bare-metal mode (`hostNetwork: true`) because there's no cloud load balancer wiring on a self-managed cluster. This tier has the opposite problem solved the opposite way: `run.sh` installs the **AWS Load Balancer Controller** via Helm, wired to the IRSA role `terraform/staging` created (`docs/staging/aws.md`'s IRSA section) via the `serviceAccount.annotations` set — and the chart's own `templates/ingress.yaml` sets `ingressClassName: alb` plus `alb.ingress.kubernetes.io/{scheme,target-type}` annotations in `values-staging.yaml`, rather than ingress-nginx's defaults. `target-type: ip` means the ALB routes straight to Pod IPs (only possible because the VPC CNI gives every Pod a real routable IP — this wouldn't work over Flannel) rather than via each node's NodePort.
 
+Each backend Service gets its own target group, health-checked with `GET /` by default. web-user serves `/`, but the API's nginx doesn't (it returns `404` there), so `values-staging.yaml` sets `alb.ingress.kubernetes.io/healthcheck-path: /healthz` on the `nginx` Service through `nginx.service.annotations`. Without it the API's target group stays `unhealthy` and only receives traffic because the ALB fails open; see `docs/staging/debugging.md`.
+
 ## The chart: `values-staging.yaml`
 
 Same chart every tier uses (`kubernetes/chart`); only the values file differs. This one's distinguishing features:
