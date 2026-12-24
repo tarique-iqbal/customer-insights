@@ -46,7 +46,21 @@ Here this means `aws-node` (the VPC CNI DaemonSet — every Pod gets a real VPC-
 
 **What happens**: `aws_iam_role.node` (`csat-staging-node`) fails to create with a `409` whenever a role with that exact name already exists in AWS but isn't tracked in the current Terraform state — e.g. left over from an earlier, now-abandoned partial apply. If the identity running `apply` also has no `iam:DeleteRole`, deleting it outright isn't an option either.
 
-**Fix**: `terraform import aws_iam_role.node csat-staging-node` — adopted the existing role into state instead of fighting for more permissions. This only works cleanly when the real resource's attributes already match what Terraform's config expects (confirmed first via `aws iam get-role`, comparing its `AssumeRolePolicyDocument` against the resource block before importing) — otherwise the next `plan` would show a diff Terraform might not have permission to reconcile either.
+**Fix**: `terraform import aws_iam_role.node csat-staging-node` — adopted the existing role into state instead of fighting for more permissions. This only works cleanly when the real resource's attributes already match what Terraform's config expects (confirmed first via `aws iam get-role`, comparing its `AssumeRolePolicyDocument` and `Tags` against the resource block before importing) — otherwise the next `plan` would show a diff Terraform might not have permission to reconcile either.
+
+The node role is rarely the only collision. On a rebuild after an incomplete teardown, check all the account-level IAM resources up front and import every match in one pass, instead of re-running `apply` once per `409`:
+
+```bash
+terraform import aws_iam_role.node csat-staging-node
+terraform import aws_iam_openid_connect_provider.github_actions \
+  arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com
+terraform import aws_iam_role.github_actions_deploy csat-staging-github-actions-deployer
+terraform import aws_iam_role_policy.github_actions_deploy \
+  csat-staging-github-actions-deployer:csat-staging-github-actions-deploy
+terraform plan   # imported resources should show no changes
+```
+
+`aws iam list-open-id-connect-providers` and `aws iam get-role --role-name <name>` show what already exists. A `plan` with zero changes to the imported resources confirms the live config matched. Terraform ignores inline policies a role carries that `main.tf` doesn't declare: `csat-staging-node` can carry a leftover `join-token-param` policy (`ssm:GetParameter`/`PutParameter` on `/csat-staging/*`) from an older SSM-based join flow. It doesn't affect the build, but it does give the nodes an SSM permission they don't need; remove it with `aws iam delete-role-policy` if the identity allows.
 
 ### Case: `AssumeRoleWithWebIdentity` denied for the GitHub Actions deploy role
 
@@ -54,7 +68,7 @@ Here this means `aws-node` (the VPC CNI DaemonSet — every Pod gets a real VPC-
 
 **What happens**: `.github/workflows/deploy-staging.yml`'s `configure-aws-credentials` step fails with `Could not assume role with OIDC: Not authorized to perform sts:AssumeRoleWithWebIdentity` if `aws_iam_role.github_actions_deploy`'s trust policy condition matches the wrong claim format for how the job is actually configured. AWS's denial here is the same generic message for any trust-policy mismatch — nothing in it points specifically at `:sub`, so it's easy to misdiagnose as an OIDC provider/thumbprint problem instead.
 
-**Fix**: match the condition to the job's actual configuration — `deploy-staging.yml` sets `environment: staging`, so the trust policy's `StringEquals` needs `"token.actions.githubusercontent.com:sub" = "repo:<repo>:environment:staging"`, not a `ref:refs/heads/<branch>` condition. If this ever needs changing again later, remember this identity can't `iam:UpdateAssumeRolePolicy` either (see the "can never delete the IAM resources it creates" case below for the same identity-permission pattern) — fix it by renaming the Terraform resource, not by re-applying the same name with a corrected condition.
+**Fix**: match the condition to the job's actual configuration — `deploy-staging.yml` sets `environment: staging`, so the trust policy's `StringEquals` needs `"token.actions.githubusercontent.com:sub" = "repo:<repo>:environment:staging"`, not a `ref:refs/heads/<branch>` condition. If this ever needs changing again later, remember that an identity without IAM update/delete actions can't `iam:UpdateAssumeRolePolicy` either (see the "identity that can't delete the IAM resources it creates" case below for the same identity-permission pattern) — fix it by renaming the Terraform resource, not by re-applying the same name with a corrected condition.
 
 ## Layer 3: IRSA/OIDC — the trust chain with no dev-tier equivalent
 
@@ -96,7 +110,7 @@ kubectl logs -n kube-system -l app.kubernetes.io/name=aws-load-balancer-controll
 
 ## Tearing this down: two failure modes that only show up on `terraform destroy`
 
-Everything above happens on the way up. These two only happen on the way down, and both are structural — not a one-off leftover to clean up once, but something to expect on *every* destroy from this account's identity shape.
+Everything above happens on the way up. These two only happen on the way down, and both are structural — not a one-off leftover to clean up once, but something to expect on *every* destroy run by an identity without IAM detach/delete actions.
 
 ### Case: the ALB blocks the Internet Gateway detach
 
@@ -106,18 +120,18 @@ Everything above happens on the way up. These two only happen on the way down, a
 
 **Fix**: confirm the ALB is actually gone (`aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='<vpc-id>']"` returns empty) before retrying the destroy — ALB deletion isn't instant, so a short wait and a re-check is often enough once nothing refers to it anymore.
 
-### Case: this identity can never delete the IAM resources it creates
+### Case: an identity that can't delete the IAM resources it creates
 
-**Concept you need**: an IAM policy granting `iam:CreateRole`/`iam:AttachRolePolicy`/`iam:CreateOpenIDConnectProvider` etc. doesn't imply the matching `Detach*`/`Delete*` actions exist too — these are separate, independently-granted actions in AWS's IAM permission model, not a create/destroy pair that's granted or withheld together. Confirm which ones an identity actually has by reading its attached policy document directly, never by assuming symmetry. On this account's applying identity specifically: `ec2:*` and `eks:*` are both fully granted, but its attached policy has *zero* IAM detach/delete actions of any kind — an account-specific fact, not something every AWS account's policies do.
+**Concept you need**: an IAM policy granting `iam:CreateRole`/`iam:AttachRolePolicy`/`iam:CreateOpenIDConnectProvider` etc. doesn't imply the matching `Detach*`/`Delete*` actions exist too — these are separate, independently-granted actions in AWS's IAM permission model, not a create/destroy pair that's granted or withheld together. Confirm which ones an identity actually has by reading its attached policy document directly (or, if it can't read IAM, by the authorization-details link in a denied call's error), never by assuming symmetry. Lab identities on this account rotate and their policies differ: some have had `ec2:*`/`eks:*` and IAM create/attach with *zero* IAM detach/delete actions, others no IAM or EKS access at all. Check the current identity rather than assuming the last one's shape.
 
-**What happens**: `terraform destroy` fails `iam:DetachRolePolicy` with `AccessDenied` on every IAM role this stack created and their policy attachments. Unlike the "orphaned IAM role" case under Layer 2 above (a leftover from one abandoned apply), this isn't something that happened once by accident — it happens on *every* destroy this identity ever runs, with no way around it short of a different identity.
+**What happens**: `terraform destroy` fails `iam:DetachRolePolicy` with `AccessDenied` on every IAM role this stack created and their policy attachments. Unlike the "orphaned IAM role" case under Layer 2 above (a leftover from one abandoned apply), this isn't something that happened once by accident — it happens on *every* destroy an identity with that shape runs, with no way around it short of a different identity.
 
 **Fix**: `terraform state rm` every blocked IAM resource (untracks them only — no AWS API call, nothing is actually deleted), then `terraform destroy` again for whatever's left (the EKS cluster, VPC, subnets — all permitted under `ec2:*`/`eks:*`). They stay orphaned in AWS afterward, costing nothing. Before the *next* `terraform apply`, don't assume every orphan is worth re-importing — treat each one on its own merits:
 
 - **A role/policy/attachment whose config never changed** (e.g. `csat-staging-node` and its three policy attachments, `csat-staging-alb-controller`) — safe to re-import as-is (`aws iam get-role`/`get-policy` first to confirm it still matches `main.tf`). Avoids an avoidable `409 EntityAlreadyExists` on the next apply.
 - **An OIDC provider tied to *this specific, now-destroyed* cluster instance** (`aws_iam_openid_connect_provider.eks` — its ARN is keyed by the cluster's unique issuer URL) — don't bother re-importing. A fresh cluster gets a brand-new issuer URL and thus a different ARN automatically; the orphaned one simply never collides and can stay abandoned.
 - **An OIDC provider that's account-wide, not per-cluster** (`aws_iam_openid_connect_provider.github_actions`, trusting `token.actions.githubusercontent.com`) — the opposite of the previous case: its URL never changes regardless of which cluster exists, so it *will* collide on the next apply. Re-import it.
-- **A role whose trust policy needs to change** — re-importing it as-is just reproduces the drift, and fixing that drift via `apply` hits the same `AccessDenied` as destroy (this identity has no `iam:UpdateAssumeRolePolicy` either — confirmed the same way, by reading the actual policy). Give the Terraform resource a new `name` instead, so the next apply does a fresh `CreateRole` rather than an update, and leave the old one orphaned for good.
+- **A role whose trust policy needs to change** — re-importing it as-is just reproduces the drift, and fixing that drift via `apply` hits the same `AccessDenied` as destroy (such an identity has no `iam:UpdateAssumeRolePolicy` either — confirmed the same way, by reading the actual policy). Give the Terraform resource a new `name` instead, so the next apply does a fresh `CreateRole` rather than an update, and leave the old one orphaned for good.
 
 ## Quick reference
 
@@ -125,6 +139,7 @@ Everything above happens on the way up. These two only happen on the way down, a
 |---|---|---|
 | Node group "healthy" in AWS, Pods not scheduling | `kubectl get nodes`, compare against `describe-nodegroup` | Layer 1 |
 | Scattered Pod networking failures across a node | `kubectl get pods -n kube-system` — is `aws-node` healthy there | Layer 2 |
+| `terraform apply` fails partway on `iam:CreateRole` or an `eks:` call | The identity lacks IAM/EKS access; `terraform destroy` what was created (the NAT Gateway bills) | `docs/staging/aws.md` IAM identity requirements |
 | `terraform apply` fails on a `Tag*` action | Remove `tags` from that one resource, don't chase more IAM permissions | Tag-create case |
 | `terraform apply` fails with `409 EntityAlreadyExists` | `terraform import` the existing resource instead of fighting for delete permissions | Orphaned-role case |
 | `deploy-staging.yml` fails `AssumeRoleWithWebIdentity` | Check the trust policy's `:sub` format matches whether the job sets `environment:` | GitHub Actions OIDC case |
