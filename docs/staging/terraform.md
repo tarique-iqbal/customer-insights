@@ -19,7 +19,7 @@
 
 ## State
 
-`providers.tf` flags this directly: no remote backend yet, same as `terraform/dev` for now — but the risk profile is different. Dev is destroyed every session, so losing its local state costs nothing. This tier is meant to stay running instead — EKS's control plane bills a flat ~$0.10/hr even idle, so there's no cost reason to tear it down between sessions the way dev's lifecycle does — which makes local-only state a real liability the moment more than one person or machine might apply against it, or if it's left running long enough that losing the state file would actually hurt. Add an S3 (+ DynamoDB, or S3 native locking on Terraform ≥1.10) backend before either of those becomes true.
+`providers.tf` flags this directly: no remote backend yet, same as `terraform/dev` for now — but the risk profile is different. Dev is destroyed every session, so losing its local state costs nothing. This tier is usually left running between sessions instead (to skip the rebuild, not because idling is free: the control plane, NAT Gateway, nodes and ALB all bill while it's up), which makes local-only state a real liability the moment more than one person or machine might apply against it, or if it's left running long enough that losing the state file would actually hurt. Add an S3 (+ DynamoDB, or S3 native locking on Terraform ≥1.10) backend before either of those becomes true.
 
 ## Variables and tfvars
 
