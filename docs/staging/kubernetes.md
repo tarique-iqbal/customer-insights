@@ -24,7 +24,7 @@ Same chart every tier uses (`kubernetes/chart`); only the values file differs. T
 
 ## EBS CSI driver + a StorageClass `run.sh` still has to apply by hand
 
-EKS ships no default StorageClass or volume provisioner at all — unlike kind's local-path or k3s's built-in one. Without both the EBS CSI add-on (Terraform's job, via IRSA — `docs/staging/aws.md`) *and* an actual default `gp3` StorageClass object (`run.sh`'s job — the add-on provides the provisioner, not the StorageClass itself), the chart's `mysql` StatefulSet's PVC stays `Pending` forever and `helm upgrade --wait` just hangs.
+EKS ships no default StorageClass and no working volume provisioner — unlike kind's local-path or k3s's built-in one. A new cluster does list a `gp2` StorageClass, but it isn't marked default and uses the old in-tree provisioner, so it doesn't help here. Without both the EBS CSI add-on (Terraform's job, via IRSA — `docs/staging/aws.md`) *and* an actual default `gp3` StorageClass object (`run.sh`'s job — the add-on provides the provisioner, not the StorageClass itself), the chart's `mysql` StatefulSet's PVC stays `Pending` forever and `helm upgrade --wait` just hangs.
 
 ## Everything else is inherited from the chart, unchanged
 
