@@ -102,7 +102,7 @@ customer-insights/
    make up
    ```
 3. Once running:
-   - API: http://localhost:8080
+   - API: http://localhost:8080 (endpoints: [api.md](docs/api.md))
    - Web app: http://localhost:5173
    - MySQL: localhost:3306
 
@@ -120,20 +120,13 @@ Both app workflows publish their images to GHCR, tagged by commit SHA. Two manua
 ## Deployments
 
 - **Local**: [kind](https://kind.sigs.k8s.io/) cluster — Helm chart, HPA, PodDisruptionBudgets, zero-downtime rollouts, CI-published images. See:
-  - [kind.md](docs/local/kind.md)
-  - [helm.md](docs/helm.md)
+  - [docs/local/](docs/local/): `kind.md`
 - **Dev**: two real EC2 instances running self-managed k3s, provisioned by `terraform/dev/` and ephemeral by design (deploy → test → destroy). See:
-  - [aws.md](docs/dev/aws.md)
-  - [terraform.md](docs/dev/terraform.md)
-  - [kubernetes.md](docs/dev/kubernetes.md)
-  - [debugging.md](docs/dev/debugging.md)
+  - [docs/dev/](docs/dev/): `aws.md`, `debugging.md`, `kubernetes.md`, `security.md`, `terraform.md`
 - **Staging**: managed AWS EKS cluster provisioned by `terraform/staging/` — private node subnets behind a NAT Gateway, IRSA for the EBS CSI driver and the AWS Load Balancer Controller. Deployed from GitHub Actions (`deploy-staging.yml`, authenticated via GitHub OIDC) or by hand. See:
-  - [aws.md](docs/staging/aws.md)
-  - [terraform.md](docs/staging/terraform.md)
-  - [kubernetes.md](docs/staging/kubernetes.md)
-  - [debugging.md](docs/staging/debugging.md)
+  - [docs/staging/](docs/staging/): `aws.md`, `debugging.md`, `kubernetes.md`, `security.md`, `terraform.md`
 
-See [deploy.md](docs/deploy.md) for the cross-tier workflow to ship a change (push → CI publish → bump the pin → redeploy) to all three.
+See [deploy.md](docs/deploy.md) for the cross-tier workflow to ship a change (push → CI publish → bump the pin → redeploy) to all three, and [helm.md](docs/helm.md) for the Helm chart they all deploy.
 
 ## Roadmap Ahead
 
